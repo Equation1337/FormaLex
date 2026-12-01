@@ -1,0 +1,7 @@
+* text=auto
+*.sh text eol=lf
+*.command text eol=lf
+/tools/unix/install-desktop text eol=lf
+/tools/licenses/** -text -whitespace
+/backend/vendor/*LICENSE.txt -text -whitespace
+/backend/vendor/*OFL.txt -text -whitespace

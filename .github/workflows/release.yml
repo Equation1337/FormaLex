@@ -1,0 +1,100 @@
+name: Build and verify desktop releases
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, os: Windows, arch: x86_64 }
+          - { runner: ubuntu-24.04, os: Linux, arch: x86_64, target: x86_64-unknown-linux-gnu, sha: 7e1adaea26c959d13aa1120be1ae62a1ea1bb52adcb382679fffe9217e22adff }
+          - { runner: ubuntu-24.04-arm, os: Linux, arch: arm64, target: aarch64-unknown-linux-gnu, sha: 518e24b37e356775d82d5609cd9d48e27e211381a39ae416381ba696bf76c25c }
+          - { runner: macos-15-intel, os: macOS, arch: x86_64, target: x86_64-apple-darwin, sha: 6d7ef4efa1adf65f312e6e865040ce03ef8a4bd7e1b45415193295c9ffc0dbdd }
+          - { runner: macos-15, os: macOS, arch: arm64, target: aarch64-apple-darwin, sha: 9d6d9d0d85feda3f9cb4eb3e048f0fed21ed280feda087927eaa4fbc7124826f }
+    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.os }} / ${{ matrix.arch }}
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Verify release version and source workflow
+        shell: bash
+        run: |
+          set -eu
+          version=$(python -c 'import runpy; print(runpy.run_path("backend/profile.py")["VERSION"])')
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag must match v$version" >&2
+            exit 1
+          fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          python tools/smoke.py
+          python tools/smoke_platform_formats.py
+      - name: Build Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Join-Path $env:RUNNER_TEMP 'webview-sdk'
+          $zip = "$sdk.zip"
+          $url = 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2365.46/microsoft.web.webview2.1.0.2365.46.nupkg'
+          Invoke-WebRequest $url -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '1b0146d842344b8462520fb38ad8eff46e52031c19b955376c227bec619faefd') { throw 'Unexpected WebView2 SDK digest' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $sdk
+          $runtime = Join-Path $env:RUNNER_TEMP 'formalex-cpython'
+          New-Item -ItemType Directory -Path $runtime | Out-Null
+          $archive = Join-Path $runtime 'cpython.tar.gz'
+          $url = 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-pc-windows-msvc-install_only_stripped.tar.gz'
+          Invoke-WebRequest $url -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '96694b50dcfde13d56e40346ddaa552a9cd650290e9b933cecf83c1d82226960') { throw 'Unexpected Windows CPython digest' }
+          tar.exe -xzf $archive -C $runtime
+          if ($LASTEXITCODE -ne 0) { throw 'CPython extraction failed' }
+          if (-not (Get-Command magick -ErrorAction SilentlyContinue)) {
+            choco install imagemagick --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw 'ImageMagick installation failed' }
+            $magick = Get-ChildItem "$env:ProgramFiles/ImageMagick*/magick.exe" | Select-Object -First 1
+            if (-not $magick) { throw 'ImageMagick executable missing' }
+            $env:Path = "$($magick.DirectoryName);$env:Path"
+          }
+          python tools/package.py --python-home "$runtime/python" --webview2-sdk $sdk --output "release-output/FormaLex-$env:APP_VERSION-Windows-x86_64.exe"
+      - name: Build Linux or macOS package with a verified Python runtime
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+          RUNTIME_SHA256: ${{ matrix.sha }}
+        run: |
+          set -eu
+          tag=20261124
+          asset="cpython-3.12.16+${tag}-${TARGET}-install_only_stripped.tar.gz"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/$asset" "https://github.com/astral-sh/python-build-standalone/releases/download/$tag/$asset"
+          if [[ "$RUNNER_OS" == macOS ]]; then os=macos; else os=linux; fi
+          python tools/package_unix.py --platform "$os" --arch "$ARCH" --runtime-archive "$RUNNER_TEMP/$asset" --runtime-sha256 "$RUNTIME_SHA256" --output-dir release-output
+      - name: Launch distributed program, write a manuscript, reopen and verify
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          python .github/scripts/test_distribution.py --directory release-output --version "$APP_VERSION" --arch "$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FormaLex-${{ env.APP_VERSION }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: release-output/
+          if-no-files-found: error
+          compression-level: 0

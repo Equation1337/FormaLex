@@ -1,0 +1,18 @@
+# Local workspaces and credentials
+/workspace-data/
+**/workspace-data/
+.env
+.env.*
+!.env.example
+
+# Release artifacts and Python caches
+/dist/
+/release-output/
+/FormaLex.exe
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local editor and OS files
+.DS_Store
+Thumbs.db

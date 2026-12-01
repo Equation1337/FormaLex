@@ -1,0 +1,7 @@
+pypdf.zip
+ZCOOLXiaoWei-Regular.ttf
+ZCOOLXiaoWei-OFL.txt
+NotoEmoji.ttf
+NotoEmoji-OFL.txt
+DejaVuSans.ttf
+DejaVuSans-LICENSE.txt
