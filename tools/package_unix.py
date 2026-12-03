@@ -139,7 +139,7 @@ def mac_minimum_version(binary):
 
 
 def application():
-    paths = [ROOT / "README.md", ROOT / "server.py", ROOT / "tools/portable_launcher.py"]
+    paths = [ROOT / "README.md", ROOT / "LICENSE", ROOT / "server.py", ROOT / "tools/portable_launcher.py"]
     paths += sorted((ROOT / "backend").glob("*.py"))
     paths += [ROOT / "backend/vendor" / n for n in VENDOR]
     paths += [p for p in sorted((ROOT / "web").rglob("*"))

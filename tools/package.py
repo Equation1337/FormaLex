@@ -18,12 +18,12 @@ RUNTIME_FILES = (
 DLLS = (
     "_asyncio.pyd", "_bz2.pyd", "_ctypes.pyd", "_decimal.pyd", "_elementtree.pyd",
     "_hashlib.pyd", "_lzma.pyd", "_multiprocessing.pyd", "_overlapped.pyd",
-    "_queue.pyd", "_socket.pyd", "_ssl.pyd", "_uuid.pyd", "_wmi.pyd",
+    "_queue.pyd", "_socket.pyd", "_sqlite3.pyd", "_ssl.pyd", "_uuid.pyd", "_wmi.pyd",
     "_zoneinfo.pyd", "pyexpat.pyd", "select.pyd", "unicodedata.pyd",
-    "libcrypto-3-x64.dll", "libffi-8.dll", "libssl-3-x64.dll",
+    "libcrypto-3-x64.dll", "libffi-8.dll", "libssl-3-x64.dll", "sqlite3.dll",
 )
 SKIP_PY = {"__pycache__", "test", "tests", "site-packages", "ensurepip", "idlelib",
-           "tkinter", "turtledemo", "curses", "dbm", "lib2to3", "msilib", "sqlite3",
+           "tkinter", "turtledemo", "curses", "dbm", "lib2to3", "msilib",
            "venv", "__phello__"}
 SDK_FILES = ("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll")
 
@@ -167,7 +167,7 @@ def main():
         work = Path(tmp)
         stage = work / "app"
         desktop = stage / "desktop"
-        for relative in ("server.py", "README.md"):
+        for relative in ("server.py", "README.md", "LICENSE"):
             copy_file(ROOT / relative, stage / relative)
         for name in (ROOT / "tools/vendor-files.txt").read_text(encoding="utf-8").splitlines():
             copy_file(ROOT / "backend/vendor" / name, stage / "backend/vendor" / name)
@@ -181,7 +181,7 @@ def main():
         copy_file(ROOT / "tools/licenses/webview2-source.txt", desktop / "WebView2-notice.txt")
         prepare_runtime(find_python(args.python_home), stage / "runtime")
         subprocess.run([str(stage / "runtime/python.exe"), "-X", "utf8", "-B", "-c",
-            "import ctypes, ssl, urllib.request, xml.etree.ElementTree, server, sys; "
+            "import ctypes, sqlite3, ssl, urllib.request, xml.etree.ElementTree, server, sys; "
             "assert ssl.create_default_context().get_ca_certs(); "
             "from backend import engine, profile, formats; "
             "from pathlib import Path; sys.path.insert(0,str(Path.cwd()/'backend/vendor/pypdf.zip')); "

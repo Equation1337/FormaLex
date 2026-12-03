@@ -292,6 +292,80 @@
 .fxd-nochange { padding: 24px; color: var(--fxd-muted); font-size: .88em; }
 .fxd-more { margin: 10px auto; }
 .fxd-cardfooter { justify-content: flex-end; padding: 15px 21px; border-top: 1px solid var(--fxd-line); }
+.fxd-review-main { display: grid; min-width: 0; gap: 16px; }
+.fxd-review-comparison { padding: clamp(14px,2vw,24px); }
+.fxd-review-comparison h2 { font-size: 1.08em; }
+.fxd-review-comparehead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.fxd-review-comparehead label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--fxd-muted);
+  font-size: .81em;
+}
+.fxd-review-comparehead select {
+  min-width: 0;
+  max-width: min(260px,48vw);
+  padding: 6px 8px;
+  border: 1px solid var(--fxd-line);
+  border-radius: 4px;
+  background: var(--fxd-field);
+  color: var(--fxd-ink);
+}
+.fxd-review-version, .fxd-review-status { color: var(--fxd-muted); font-size: .83em; }
+.fxd-review-version { margin-top: 7px; overflow-wrap: anywhere; }
+.fxd-review-status { margin: 11px 0; }
+.fxd-review-status[role=alert] { color: var(--fxd-negative); }
+.fxd-review-changes { display: grid; gap: 11px; }
+.fxd-review-change { min-width: 0; border: 1px solid var(--fxd-line); border-radius: 6px; }
+.fxd-review-change > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 11px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--fxd-line);
+}
+.fxd-review-change > header > strong { min-width: 0; overflow-wrap: anywhere; font-size: .87em; }
+.fxd-delta-badge {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--fxd-warn-bg);
+  color: var(--fxd-warn);
+  font-size: .72em;
+  font-weight: 650;
+}
+.fxd-delta-badge[data-change=added] { background: var(--fxd-plus); color: var(--fxd-positive); }
+.fxd-delta-badge[data-change=removed] { background: var(--fxd-minus); color: var(--fxd-negative); }
+.fxd-btn.fxd-use-earlier { max-width: 100%; margin-inline-start: auto; padding: 5px 8px; font-size: .78em; }
+.fxd-review-sides { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.fxd-review-side { min-width: 0; padding: 9px 11px 12px; font-size: .86em; }
+.fxd-review-side.before { color: var(--fxd-negative); background: var(--fxd-minus); border-radius: 0 0 0 5px; }
+.fxd-review-side.after { color: var(--fxd-positive); background: var(--fxd-plus); border-radius: 0 0 5px; }
+.fxd-review-side h3 { margin-bottom: 5px; font-size: .88em; font-weight: 680; }
+.fxd-review-preview {
+  max-height: 20rem;
+  overflow: auto;
+  color: var(--fxd-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.fxd-review-preview :is(ins,del) { padding-inline: 1px; border-radius: 2px; }
+.fxd-review-preview ins { background: color-mix(in srgb,var(--fxd-positive) 17%,var(--fxd-plus)); color: var(--fxd-positive); text-decoration: underline; }
+.fxd-review-preview del { background: color-mix(in srgb,var(--fxd-negative) 16%,var(--fxd-minus)); color: var(--fxd-negative); }
+.fxd-review-absent { font-size: .83em; color: var(--fxd-muted); }
+.fxd-review-full > summary { display: revert; padding: 12px 15px; cursor: pointer; color: var(--fxd-accent); font-size: .87em; font-weight: 650; }
+.fxd-review-full[open] > summary { border-bottom: 1px solid var(--fxd-line); }
+.fxd-review-jump { display: none; }
 .fxd-review .fxd-article { padding: clamp(30px,3.7vw,55px) clamp(27px,3.8vw,55px); }
 .fxd-reviewtools { position: sticky; top: 16px; padding: 22px; }
 .fxd-reviewtools h2 { display: flex; align-items: center; gap: 8px; }
@@ -382,6 +456,9 @@
   .fxd-main { padding: 29px 22px 48px; }
   .fxd-history { grid-template-columns: minmax(155px,200px) minmax(0,1fr); }
   .fxd-review { grid-template-columns: minmax(0,1fr) minmax(218px,250px); }
+  .fxd-review-sides { grid-template-columns: minmax(0,1fr); }
+  .fxd-review-side.before { border-radius: 0; }
+  .fxd-review-side.after { border-radius: 0 0 5px 5px; }
   .fxd-reviewtools { padding: 17px; }
   .fxd-format { padding: 12px 17px 12px 9px; gap: 8px; }
   .fxd-exports { grid-template-columns: minmax(165px,.65fr) minmax(0,1.65fr); }
@@ -392,6 +469,7 @@
   .fxd-header { padding-inline: 13px; }
   .fxd-heading { margin-bottom: 19px; }
   .fxd-history, .fxd-review { grid-template-columns: minmax(0,1fr); }
+  .fxd-review-jump { display: inline-flex; }
   .fxd-commits, .fxd-reviewtools { position: static; }
   .fxd-commits { max-height: 180px; overflow: auto; }
   .fxd-paper { border-radius: 3px 6px 6px 3px; }

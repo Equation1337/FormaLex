@@ -474,14 +474,17 @@ def _html_inline(value):
     return "".join(pieces)
 
 
-def _html_doc(title, blocks):
+def _html_doc(title, blocks, *, literal=False):
+    def inline(value):
+        return html.escape(value).replace("\n", "<br>") if literal else _html_inline(value)
+
     parts = []
     for kind, val in blocks:
         if kind == "table":
             rows = []
             for i, row in enumerate(val):
                 cell = "th" if i == 0 else "td"
-                rows.append("<tr>" + "".join(f"<{cell}>{_html_inline(v)}</{cell}>" for v in row) + "</tr>")
+                rows.append("<tr>" + "".join(f"<{cell}>{inline(v)}</{cell}>" for v in row) + "</tr>")
             parts.append("<table>" + "".join(rows) + "</table>")
         elif kind == "code":
             parts.append("<pre><code>" + html.escape(val) + "</code></pre>")
@@ -489,7 +492,7 @@ def _html_doc(title, blocks):
             parts.append('<p class="formula"><var>' + html.escape(val) + "</var></p>")
         else:
             tag = {"quote":"blockquote", "li":"p"}.get(kind, kind)
-            parts.append(f"<{tag}>{_html_inline(val)}</{tag}>")
+            parts.append(f"<{tag}>{inline(val)}</{tag}>")
     return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>""" + html.escape(title) + """</title>
 <style>@page{size:A4;margin:22mm 24mm}*{box-sizing:border-box}body{margin:2em auto;max-width:46em;color:#20282a;font:12pt/1.65 "Noto Serif CJK SC","Songti SC","SimSun",serif;overflow-wrap:anywhere}
 h1,h2,h3,h4,h5,h6{line-height:1.35;break-after:avoid;font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif}h1{font-size:23pt;margin:0 0 .85em}h2{font-size:16pt;margin:1.3em 0 .45em}
@@ -497,7 +500,7 @@ p{margin:.3em 0 .7em;orphans:2;widows:2}blockquote{margin:.8em 1.1em;border-left
 code,pre{font:10pt/1.5 Consolas,monospace}pre{white-space:pre-wrap;padding:1em;background:#f3f5f4}.formula{text-align:center}@media print{body{margin:0;max-width:none}tr{break-inside:avoid}}</style></head><body>""" + "\n".join(parts) + "</body></html>"
 
 
-def _xml_docx(blocks):
+def _xml_docx(blocks, *, literal=False):
     ET.register_namespace("w", WORD)
     def add(node, tag, **attrs):
         return ET.SubElement(node, f"{{{WORD}}}{tag}", {f"{{{WORD}}}{k}":str(v) for k,v in attrs.items()})
@@ -513,7 +516,8 @@ def _xml_docx(blocks):
             add(pp, "outlineLvl", val=int(kind[1])-1)
         add(pp, "spacing", before=200 if is_heading else 0, after=110, line=320, lineRule="auto")
         for style, text in ([("code", val)] if kind == "code" else
-                            [("math", val)] if kind == "math" else _inline(val)):
+                            [("math", val)] if kind == "math" else
+                            [("t", val)] if literal else _inline(val)):
             run = add(p, "r")
             rp = add(run, "rPr")
             face = "Consolas" if style == "code" else "Times New Roman"
@@ -622,7 +626,10 @@ def _tex_inline(value):
     return "".join(pieces)
 
 
-def _tex_doc(blocks):
+def _tex_doc(blocks, *, literal=False):
+    def inline(value):
+        return _tex_escape(value).replace("\n", r"\newline{}") if literal else _tex_inline(value)
+
     # Fandol ships in the Tectonic/TeX Live bundle, including on non-Windows systems.
     parts = [r"""% !TeX program = xelatex
 % UTF-8. Compile with XeLaTeX or Tectonic.
@@ -636,7 +643,7 @@ def _tex_doc(blocks):
     for kind, val in blocks:
         if kind.startswith("h"):
             command = {"h1":"section","h2":"subsection","h3":"subsubsection"}.get(kind,"paragraph")
-            parts.append("\\" + command + "*{" + _tex_inline(val) + "}")
+            parts.append("\\" + command + "*{" + inline(val) + "}")
         elif kind == "math":
             expr = _tex_math(val)
             parts.append(r"\[" + expr + r"\]" if expr is not None else _tex_escape(val))
@@ -646,15 +653,15 @@ def _tex_doc(blocks):
             cols = max(map(len,val))
             parts.append(r"\begin{longtable}{" + (r"p{\dimexpr\linewidth/" + str(cols) + r"-2\tabcolsep\relax}")*cols + "}")
             for i,row in enumerate(val):
-                values = [_tex_inline(v) for v in row + [""] * (cols-len(row))]
+                values = [inline(v) for v in row + [""] * (cols-len(row))]
                 if i == 0:
                     values = [r"\textbf{" + v + "}" for v in values]
                 parts.append(" & ".join(values) + r" \\ " + (r"\hline\endhead" if i == 0 else ""))
             parts.append(r"\end{longtable}")
         elif kind == "quote":
-            parts.append(r"\begin{quote}" + _tex_inline(val) + r"\end{quote}")
+            parts.append(r"\begin{quote}" + inline(val) + r"\end{quote}")
         else:
-            parts.append(_tex_inline(val))
+            parts.append(inline(val))
     return "\n\n".join(parts) + "\n\\end{document}\n"
 
 
@@ -829,16 +836,16 @@ def _pdf_typeface(chars, font_path):
     return bytes(face),ids,widths,bbox
 
 
-def _offline_pdf(blocks):
+def _offline_pdf(blocks, *, literal=False):
     """Portable text-layer PDF for machines without a usable TeX bundle or browser."""
     paragraphs, chars = [], {" "}
     for kind,val in blocks:
         if kind == "table":
-            rows = [[_plain_inline(c) for c in row] for row in val]
+            rows = val if literal else [[_plain_inline(c) for c in row] for row in val]
             paragraphs.append((kind,rows))
             chars.update("".join(cell for row in rows for cell in row))
         else:
-            plain = val if kind in {"math","code"} else _plain_inline(val)
+            plain = val if literal or kind in {"math","code"} else _plain_inline(val)
             paragraphs.append((kind,plain))
             chars.update(plain)
     chars.difference_update("\n\t")
@@ -982,7 +989,7 @@ def _offline_pdf(blocks):
     return out.getvalue()
 
 
-def _pdf_document(title, blocks, use_latex):
+def _pdf_document(title, blocks, use_latex, *, literal=False):
     name, exe = _find_tex() if use_latex else (None,None)
     supplementary = set()
     for kind, value in blocks:
@@ -1001,7 +1008,7 @@ def _pdf_document(title, blocks, use_latex):
         pdf = work / "article.pdf"
         errors = []
         if exe:
-            (work / "article.tex").write_text(_tex_doc(blocks), encoding="utf-8")
+            (work / "article.tex").write_text(_tex_doc(blocks, literal=literal), encoding="utf-8")
             args = [exe, "--untrusted", "--keep-logs", "article.tex"] if name=="Tectonic" else [
                 exe,"-no-shell-escape","-interaction=nonstopmode","-halt-on-error","article.tex"]
             try:
@@ -1020,12 +1027,12 @@ def _pdf_document(title, blocks, use_latex):
         # the system's browser prints only a color image for the same text.
         if supplementary or not browser:
             try:
-                return _offline_pdf(blocks)
+                return _offline_pdf(blocks, literal=literal)
             except (RuntimeError, OSError, ValueError, struct.error) as exc:
                 errors.append("本地字体排版：" + str(exc))
         if browser:
             page = work / "article.html"
-            content = _html_doc(title, blocks)
+            content = _html_doc(title, blocks, literal=literal)
             if PRINT_FONT.is_file():
                 shutil.copyfile(PRINT_FONT, work / "print-font.ttf")
                 if EMOJI_FONT.is_file():
@@ -1054,7 +1061,7 @@ pre,code{font-family:FormaLexEmoji,Consolas,FormaLexSymbols,FormaLexPrint,monosp
                 errors.append(f"浏览器打印失败：{exc}")
             if not supplementary:
                 try:
-                    return _offline_pdf(blocks)
+                    return _offline_pdf(blocks, literal=literal)
                 except (RuntimeError, OSError, ValueError, struct.error) as exc:
                     errors.append("本地字体排版：" + str(exc))
         detail = "；".join(errors)

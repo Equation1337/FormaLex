@@ -40,7 +40,7 @@ function inline(value) {
   }
   return html+plain(value.slice(at));
 }
-function markdown(content) {
+export function markdown(content) {
   const lines = String(content || '').replace(/\r\n?/g,'\n').split('\n');
   const parts = [];
   const isBlock = s => /^(?:\s*$|#{1,6}\s|\s*(?:[-*+]\s|\d+[.)]\s)|>\s?|```|\s*---+\s*$)/.test(s);
@@ -77,23 +77,14 @@ function markdown(content) {
   }
   return parts.join('');
 }
-// Trim unchanged boundaries before comparing the changed block. Large blocks use
-// unique shared lines as anchors to keep comparison memory bounded.
-function compareText(before, after) {
-  const split = text => text ? text.replace(/\r\n?/g,'\n').split('\n') : [];
-  const a = split(before), b = split(after), rows = [];
-  let left = 0, right = 0;
-  function add(mark, text) {
-    if (mark !== '+') left++;
-    if (mark !== '-') right++;
-    rows.push({mark,text,a:mark === '+' ? '' : left,b:mark === '-' ? '' : right});
-  }
+// Trim unchanged boundaries and use unique shared tokens as anchors for large blocks.
+function alignedDiff(a, b, add, matrixLimit) {
   function section(p,q,r,s,allowAnchors) {
     while (p<q && r<s && a[p]===b[r]) { add(' ',a[p++]); r++; }
     let suffix=0;
     while (p<q && r<s && a[q-1]===b[s-1]) { suffix++; q--; s--; }
     const width=s-r, height=q-p;
-    if (width && height && width*height<=300000) {
+    if (width && height && width*height<=matrixLimit) {
       const stride=width+1, matrix=new Uint32Array((height+1)*stride);
       for (let i=height-1; i>=0; i--) {
         for (let j=width-1; j>=0; j--) {
@@ -126,7 +117,36 @@ function compareText(before, after) {
     for(let i=0;i<suffix;i++) add(' ',a[q+i]);
   }
   section(0,a.length,0,b.length,true);
+}
+
+function compareText(before, after) {
+  const split = text => text ? text.replace(/\r\n?/g,'\n').split('\n') : [];
+  const rows = [];
+  let left = 0, right = 0;
+  alignedDiff(split(before), split(after), (mark, text) => {
+    if (mark !== '+') left++;
+    if (mark !== '-') right++;
+    rows.push({mark,text,a:mark === '+' ? '' : left,b:mark === '-' ? '' : right});
+  }, 300000);
   return rows;
+}
+
+export function highlightReviewText(before, after) {
+  if (before === after) return {beforeHtml:esc(before), afterHtml:esc(after)};
+  const tokenize = text => String(text ?? '').match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{Script=Latin}\p{M}\p{N}_]+|[^\S\r\n]+|[\s\S]/gu) || [];
+  const beforeChunks = [], afterChunks = [];
+  const append = (chunks, changed, text) => {
+    const last = chunks.at(-1);
+    if (last?.changed === changed) last.text += text;
+    else chunks.push({changed,text});
+  };
+  alignedDiff(tokenize(before), tokenize(after), (mark, text) => {
+    if (mark !== '+') append(beforeChunks, mark === '-', text);
+    if (mark !== '-') append(afterChunks, mark === '+', text);
+  }, 46000);
+  const render = (chunks, tag) => chunks.map(chunk => chunk.changed ?
+    '<'+tag+'>'+esc(chunk.text)+'</'+tag+'>' : esc(chunk.text)).join('');
+  return {beforeHtml:render(beforeChunks,'del'), afterHtml:render(afterChunks,'ins')};
 }
 const formats = [
   ['docx','Word','DOCX',()=>t('继续编辑或协作审阅','Edit and collaborate')],
@@ -160,6 +180,7 @@ export function openDocument(project,options={}) {
     busy:false, error:'', pollError:'', notice:'', conflict:false, timer:0, pollSerial:0, note:'', format:'docx',
     left:'', right:'', limit:240, changesOnly:false, config:options.settings||null, speaking:false, speechRun:0,
     baseVersion:project.versions?.at(-1)?.id||'', reviewedVersion:'',
+    reviewBase:'', reviewComparison:null, reviewLimit:18, reviewFullOpen:null,
     cursorJob:project.job?.status==='running'?'':project.job?.id||'', cursorOffset:0 };
   const cacheKey=accountId+'/'+project.id;
   const pending=interruptedEdits.get(cacheKey);
@@ -183,7 +204,10 @@ export function openDocument(project,options={}) {
   const active=()=>state.p.job?.status==='running';
   const dirty=()=>state.text!==state.base;
   const hasUnsavedChanges=()=>dirty() || Boolean(state.note.trim());
-  const pluginOn=id=>state.config?.plugins?.find(plugin=>plugin.id===id)?.enabled!==false;
+  const selectedModel=()=>typeof options.modelOptions==='function' ? options.modelOptions() :
+    state.config?.model?.baseUrl && state.config?.model?.model ? {} : null;
+  const pluginOn=id=>(state.p.extension_ids?.plugins?.includes(id) ?? true)
+    &&state.config?.plugins?.find(plugin=>plugin.id===id)?.enabled!==false;
   const button=(id,label,symbol,css='',disabled=false)=>'<button type="button" data-action="'+id+'" class="fxd-btn '+css+'"'+(disabled?' disabled':'')+'>'+(symbol?icon(symbol):'')+label+'</button>';
   const status=()=>active()?t('正在写作','Writing live'):dirty()?t('有未保存修改','Unsaved changes'):stageName(state.p.stage);
   function currentStatus() {
@@ -256,20 +280,107 @@ export function openDocument(project,options={}) {
     const diff=rows.length?'<div class="fxd-diff">'+viewRows.slice(0,state.limit).map(row=>'<div class="fxd-line '+(row.mark==='+'?'added':row.mark==='-'?'removed':'')+'"><span>'+row.a+'</span><span>'+row.b+'</span><b>'+row.mark+'</b><code>'+esc(row.text||' ')+'</code></div>').join('')+'</div>':'';
     return head+'<div class="fxd-history"><aside class="fxd-commits"><h2>'+t('全部版本','All revisions')+' <span>'+vs.length+'</span></h2>'+cards+'</aside><section class="fxd-card fxd-comparison"><div class="fxd-selects">'+select('left',state.left,true)+icon('arrow')+select('right',state.right,false)+'</div><div class="fxd-difftools"><div class="fxd-stats"><span>+'+additions+'</span><span>−'+removals+'</span></div><label><input type="checkbox" data-field="changes" '+(state.changesOnly?'checked':'')+'> '+t('只看改动','Changes only')+'</label></div>'+(!viewRows.length?'<p class="fxd-nochange">'+t('两个版本的正文一致。','Both versions contain the same text.')+'</p>':diff)+(viewRows.length>state.limit?button('more',t('显示更多行','Show more lines'),null,'fxd-more'):'')+'<div class="fxd-cardfooter">'+button('restore',t('恢复为新版本','Restore as new version'),'reset','',active()||state.busy)+'</div></section></div>';
   }
+  function reviewBaseline() {
+    const earlier=versions().slice(0,-1);
+    return earlier.find(v=>v.id===state.reviewBase) || earlier.at(-1);
+  }
+  function currentComparison() {
+    const comparison=state.reviewComparison;
+    return comparison && comparison.base===reviewBaseline()?.id && comparison.head===versions().at(-1)?.id ?
+      comparison : null;
+  }
+  function canReviewCurrent() {
+    return Boolean(state.text.trim()) && !active() && !state.busy && !state.p.archived;
+  }
+  function canApproveCurrent() {
+    return canReviewCurrent() && (dirty() || !reviewBaseline() || Boolean(currentComparison()?.result));
+  }
+  function reviewChangeCard(part) {
+    const labels={
+      added:t('新增','Added'), removed:t('移除','Removed'), modified:t('修改','Modified'), review:t('审核状态','Review status'),
+    };
+    const {beforeHtml,afterHtml}=highlightReviewText(part.before,part.after);
+    const preview=(side,title,html)=>'<section class="fxd-review-side '+side+'"><h3>'+title+'</h3>'+
+      (html?'<div class="fxd-review-preview" tabindex="0">'+html+'</div>':
+        '<p class="fxd-review-absent">'+t('没有这部分内容','No content here')+'</p>')+'</section>';
+    const useLabel=part.change==='added'?t('移除此处新增内容','Remove this addition'):
+      part.change==='removed'?t('恢复旧版此处','Restore this passage'):t('替换为旧版此处','Use the earlier text');
+    const label=esc(part.label || t('正文片段','Manuscript passage'));
+    const tag=Object.hasOwn(labels,part.change)?part.change:'modified';
+    const apply=part.can_apply?'<button type="button" class="fxd-btn fxd-use-earlier" data-action="apply-review" data-review-part="'+esc(part.id)+
+      '" aria-label="'+esc(useLabel+' · '+(part.label||''))+'"'+(dirty()||active()||state.busy||state.p.archived?' disabled':'')+
+      '>'+icon('reset')+useLabel+'</button>':'';
+    return '<article class="fxd-review-change"><header><strong>'+label+'</strong><span class="fxd-delta-badge" data-change="'+tag+'">'+
+      labels[tag]+'</span>'+apply+'</header><div class="fxd-review-sides">'+preview('before',t('− 旧版','− Earlier'),beforeHtml)+
+      preview('after',t('+ 当前稿','+ Current'),afterHtml)+'</div></article>';
+  }
+  function reviewComparisonView() {
+    const title='<h2 id="fxd-review-diff-title">'+t('版本差异','Version changes')+'</h2>';
+    const base=reviewBaseline(), comparison=currentComparison();
+    const status=(message,role='status')=>'<p class="fxd-review-status" role="'+role+'">'+message+'</p>';
+    if (!base) return title+status(t('当前是首稿，可直接阅读下方全文。','This is the first draft. Review the full manuscript below.'));
+    const vs=versions();
+    const options=vs.slice(0,-1).map((v,i)=>'<option value="'+esc(v.id)+'"'+(v.id===base.id?' selected':'')+'>'+
+      esc(vLabel(v,i))+'</option>').reverse().join('');
+    const bar='<div class="fxd-review-comparehead">'+title+
+      '<label>'+t('与旧版对比','Compare with')+'<select data-review-base'+(state.busy?' disabled':'')+'>'+options+'</select></label></div>';
+    const current='<p class="fxd-review-version">'+esc(t('当前稿','Current draft')+' · '+vLabel(vs.at(-1),vs.length-1))+'</p>';
+    if (active()) return bar+current+status(t('新版正在生成，完成后显示差异。','Changes will appear when this draft finishes.'));
+    if (dirty()) return bar+current+status(t('先保存手动编辑，再对比或替换其中一处。','Save your edits to compare or replace a passage.'));
+    if (comparison?.error) return bar+current+status(esc(comparison.error),'alert')+
+      button('retry-review',t('重试对比','Retry comparison'),'reset');
+    const parts=comparison?.result?.parts;
+    if (!parts) return bar+current+status(t('正在对比版本…','Comparing versions…'));
+    if (!parts.length) return bar+current+status(t('这两个版本的正文一致。','The manuscript text is identical in both versions.'));
+    return bar+current+status(t('发现 '+parts.length+' 处差异','Changes in '+parts.length+' passages'))+
+      '<div class="fxd-review-changes">'+parts.slice(0,state.reviewLimit).map(reviewChangeCard).join('')+'</div>'+
+      (parts.length>state.reviewLimit?button('more-review',t('显示更多差异','Show more changes'),null,'fxd-more'):'');
+  }
+  function redrawReviewComparison() {
+    const panel=$('.fxd-review-comparison');
+    if (!panel) return;
+    const focused=document.activeElement?.matches('[data-review-base]');
+    const scroller=$('.fxd-scroll'), scroll=scroller.scrollTop;
+    panel.innerHTML=reviewComparisonView();
+    if (focused) panel.querySelector('[data-review-base]')?.focus({preventScroll:true});
+    scroller.scrollTop=scroll;
+    const approval=$('[data-action="approve"]');
+    if (approval) approval.disabled=!canApproveCurrent();
+  }
+  function loadReviewComparison() {
+    const base=reviewBaseline();
+    if (state.tab!=='review'||!base||active()||dirty()||currentComparison()) return;
+    const head=versions().at(-1).id;
+    const loading={base:base.id,head};
+    state.reviewComparison=loading;
+    const query=new URLSearchParams({base:base.id,expected_version:head});
+    void request('/review?'+query).then(result=>{
+      if (result?.current_version!==head || result.base_version!==base.id || !Array.isArray(result.parts)) {
+        throw new Error(t('文稿版本已变化，请重新对比。','The manuscript changed. Compare again.'));
+      }
+      loading.result=result;
+    }).catch(error=>{loading.error=error.message||String(error);}).finally(()=>{
+      if (dialog.isConnected && state.tab==='review' && currentComparison()===loading) redrawReviewComparison();
+    });
+  }
   function reviewView() {
     state.reviewedVersion=versions().at(-1)?.id||'';
     const approved=state.p.stage==='approved'&&!dirty();
-    const canReview=Boolean(state.text.trim())&&!active()&&!state.busy;
-    const header=h1(t('审核文稿','Review manuscript'),meta());
-    const localHint=state.config && !(state.config.model?.baseUrl && state.config.model?.model) ? '<p class="fxd-rulehint">'+t('本地模式支持「追加：新段落」或「将“原文”改为“新文”」。','Local commands include “追加：new paragraph” or “将“old text”改为“new text””.')+'</p>' : '';
+    const header=h1(t('审核文稿','Review manuscript'),meta(),button('jump-review',t('审核决定','Review decision'),'arrow','fxd-review-jump'));
+    const modelHint=!selectedModel() ? '<p class="fxd-rulehint">'+
+      t('请先添加或选择一个模型。','Add or select a model first.')+'</p>'+
+      (options.onModelSettings?button('model-settings',t('模型设置','Model settings'),'settings'):'') : '';
     const sources=state.p.sources||[];
     const refs=sources.length?'<details class="fxd-refpanel"><summary>'+t('核对参考资料','Check sources')+' ('+sources.length+')</summary>'+sources.map((s,i)=>'<details data-ref-index="'+i+'"><summary>'+esc((s.ref?'['+s.ref+'] ':'')+s.name)+'</summary><pre></pre></details>').join('')+'</details>':'';
-    const decision=approved ? button('toexport',t('导出终稿','Export final'),'export','fxd-primary') : button('approve',t('通过并定稿','Approve manuscript'),'check','fxd-primary',!canReview);
+    const decision=approved ? button('toexport',t('导出终稿','Export final'),'export','fxd-primary') : button('approve',t('通过并定稿','Approve manuscript'),'check','fxd-primary',!canApproveCurrent());
     const help=approved?t('此版本可导出为终稿。下一次修改会重新进入审核。','This version is ready to export. Further edits will start a new review.'):t('核对正文与引用后确认定稿，或写下修改意见交回写作助手。','Check the text and citations, then approve it or send specific revision feedback.');
-    const tools='<aside class="fxd-card fxd-reviewtools"><h2>'+icon(approved?'check':'review')+(approved?t('终稿已通过','Finalized'):t('审核决定','Review decision'))+'</h2><p>'+help+'</p>'+decision
+    const tools='<aside class="fxd-card fxd-reviewtools" tabindex="-1"><h2>'+icon(approved?'check':'review')+(approved?t('终稿已通过','Finalized'):t('审核决定','Review decision'))+'</h2><p>'+help+'</p>'+decision
       +'<hr><label for="fxd-note">'+t('修改意见','Revision feedback')+'</label><textarea id="fxd-note" class="fxd-feedback" rows="5" placeholder="'+t('指出需要修改的段落、原因或具体要求…','Identify passages to change and explain your requirements…')+'">'+esc(state.note)+'</textarea>'
-      +localHint+button('revise',t('退回重改','Request revision'),'reset','',!canReview||!state.note.trim())+refs+'</aside>';
-    return header+'<div class="fxd-review"><section class="fxd-paper">'+article()+'</section>'+tools+'</div>';
+      +modelHint+button('revise',t('退回重改','Request revision'),'reset','',!canReviewCurrent()||!state.note.trim())+refs+'</aside>';
+    const showFull=state.reviewFullOpen ?? !reviewBaseline();
+    return header+'<div class="fxd-review"><div class="fxd-review-main"><section class="fxd-card fxd-review-comparison" aria-labelledby="fxd-review-diff-title">'+
+      reviewComparisonView()+'</section><details class="fxd-paper fxd-review-full"'+(showFull?' open':'')+'><summary>'+
+      t('查看全文','Read full manuscript')+'</summary>'+article()+'</details></div>'+tools+'</div>';
   }
   function exportView() {
     const ready=state.p.stage==='approved'&&!dirty()&&!active();
@@ -292,7 +403,7 @@ export function openDocument(project,options={}) {
     const main=$('.fxd-main');
     main.className='fxd-main fxd-section-'+state.tab;
     main.innerHTML=({edit:editView, history:historyView, review:reviewView, export:exportView})[state.tab]();
-    currentStatus(); banner();
+    currentStatus(); banner(); loadReviewComparison();
   }
   function go(tab) {
     stopReading();state.tab=tab; state.error=''; state.notice=''; makeShell();
@@ -312,11 +423,17 @@ export function openDocument(project,options={}) {
     else if(force) {state.cursorJob='';state.cursorOffset=0;}
     if (broadcast) window.dispatchEvent(new CustomEvent('formalex-project',{detail:p}));
     if (!changed && !force) return;
-    const editingFocus=$('.fxd-editor')===document.activeElement || $('#fxd-note')===document.activeElement;
-    if (!force && editingFocus && !active() && (hadChanges || document.activeElement===$('#fxd-note'))) {currentStatus();banner();}
+    const editingFocus=$('.fxd-editor')===document.activeElement;
+    if (!force && editingFocus && !active() && hadChanges) {currentStatus();banner();}
     else {
       const scroll=$('.fxd-scroll').scrollTop;
-      renderBody(); $('.fxd-scroll').scrollTop=scroll;
+      const note=$('#fxd-note');
+      const selection=note===document.activeElement?[note.selectionStart,note.selectionEnd]:null;
+      renderBody();
+      if (selection && $('#fxd-note')) {
+        $('#fxd-note').focus({preventScroll:true}); $('#fxd-note').setSelectionRange(...selection);
+      }
+      $('.fxd-scroll').scrollTop=scroll;
     }
   }
   async function accountFetch(url,body) {
@@ -396,18 +513,25 @@ export function openDocument(project,options={}) {
     setTimeout(()=>URL.revokeObjectURL(url),60000);
     commitNotice('终稿文件已生成。','Your final document is ready.');
   }
-  async function act(action) {
+  async function act(action,partId) {
     if(state.busy)return;
     if(action==='close') { close();return; }
+    if(action==='model-settings') {options.onModelSettings?.();return;}
     if(action==='speak') {speak();return;}
     if(action==='toexport') {go('export');return;}
     if(action==='toreview') {go('review');return;}
+    if(action==='jump-review') {$('.fxd-reviewtools')?.focus();return;}
     if(action==='more') {state.limit+=360;renderBody();return;}
+    if(action==='more-review') {state.reviewLimit+=18;redrawReviewComparison();return;}
+    if(action==='retry-review') {state.reviewComparison=null;redrawReviewComparison();loadReviewComparison();return;}
     if(action==='reload') {
       if(window.confirm(t('读取项目中的最新文稿？当前未保存的编辑将被替换。','Load the latest manuscript and replace your unsaved edits?'))) update(state.p,false,true);
       return;
     }
     if(action==='restore'&&!window.confirm(dirty()?t('恢复所选版本并替换未保存的修改？','Restore the selected revision and replace unsaved edits?'):t('将所选文稿恢复为新版本并重新审核？','Restore the selected manuscript as a new revision for review?')))return;
+    const comparison=currentComparison()?.result;
+    if (action==='apply-review' && (dirty()||active()||state.p.archived||
+        !comparison?.parts.some(part=>part.id===partId && part.can_apply))) return;
     state.busy=true;state.pollSerial++;state.error='';state.notice='';
     dialog.setAttribute('aria-busy','true');
     dialog.querySelectorAll('[data-action]').forEach(b=>b.disabled=true);
@@ -422,8 +546,16 @@ export function openDocument(project,options={}) {
       }
       else if(action==='revise') {
         const instruction=state.note.trim(); if(!instruction) return;
-        await save(); update(await request('/run',{instruction,revision:true}),true,true);
+        const chosen=selectedModel();
+        if(!chosen) throw new Error(t('请先添加或选择一个模型。','Add or select a model first.'));
+        await save();
+        update(await request('/run',{instruction,revision:true,mode:'full',...chosen}),true,true);
         state.note='';state.mode='read';go('edit');commitNotice('已提交修改意见。','Revision feedback submitted.');
+      } else if(action==='apply-review') {
+        const revised=await request('/review/apply',{version_id:comparison.base_version,part_id:partId,expected_version:comparison.current_version});
+        state.reviewBase=comparison.base_version;
+        update(revised,true,true);
+        commitNotice('已替换这处内容并保存为待审新版本。','This passage was replaced and saved as a new review draft.');
       } else if(action==='restore') {
         update(await request('/restore',{version_id:state.right}),true,true);
         state.right=versions().at(-1)?.id||'';state.left=versions().at(-2)?.id||'@empty';commitNotice('已恢复为新版本，原有记录可继续查看。','Restored as a new version. Your revision history is available.');
@@ -439,19 +571,24 @@ export function openDocument(project,options={}) {
       state.right=el.dataset.version;
       const vs=versions(), i=vs.findIndex(v=>v.id===state.right);
       state.left=vs[i]?.parent||vs[i-1]?.id||'@empty';state.limit=240;renderBody();
-    } else if(el.dataset.action) void act(el.dataset.action);
+    } else if(el.dataset.action) void act(el.dataset.action,el.dataset.reviewPart);
   });
   dialog.addEventListener('input',e=>{
     if(e.target.matches('.fxd-editor')) {state.text=e.target.value;state.notice='';currentStatus();banner();}
-    if(e.target.matches('#fxd-note')) {state.note=e.target.value;$('[data-action="revise"]').disabled=state.busy||active()||!state.text.trim()||!state.note.trim();}
+    if(e.target.matches('#fxd-note')) {state.note=e.target.value;$('[data-action="revise"]').disabled=!canReviewCurrent()||!state.note.trim();}
   });
   dialog.addEventListener('change',e=>{
     if(e.target.dataset.side) {state[e.target.dataset.side]=e.target.value;state.limit=240;renderBody();}
+    if(Object.hasOwn(e.target.dataset,'reviewBase')) {
+      state.reviewBase=e.target.value;state.reviewLimit=18;
+      redrawReviewComparison();loadReviewComparison();
+    }
     if(e.target.dataset.field==='changes') {state.changesOnly=e.target.checked;state.limit=240;renderBody();}
     if(e.target.name==='fxd-format') state.format=e.target.value;
   });
   dialog.addEventListener('toggle',e=>{
     const item=e.target;
+    if(item.matches('details.fxd-review-full')) {state.reviewFullOpen=item.open;return;}
     if(!item.open || !item.matches('details[data-ref-index]')) return;
     const source=state.p.sources[Number(item.dataset.refIndex)], pre=item.querySelector('pre');
     if(source && !pre.textContent) pre.textContent=source.text||source.summary||'';

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
-VERSION = "0.3.0"
+VERSION = "0.7.2"
 SKILLS = {
     "citations": ("引文追踪", "将论述与项目中的资料和参考文献关联。"),
     "outline": ("提纲规划", "按写作要求组织段落、论点和篇章结构。"),
@@ -34,6 +34,8 @@ DEFAULT_PREFS = {
     "language": "zh-CN", "theme": "light", "fontSize": 16,
     "accent": "teal", "voice": "", "personalization": "",
 }
+MODEL_EFFORTS = frozenset(("none", "minimal", "low", "medium", "high", "xhigh", "auto"))
+EMPTY_MODEL_SELECTION = {"providerId": "", "modelId": ""}
 
 
 def _now():
@@ -43,7 +45,7 @@ def _now():
 def _account(name):
     return {
         "id": uuid.uuid4().hex, "name": name, "prefs": DEFAULT_PREFS.copy(),
-        "model": {"baseUrl": "", "model": "", "balanceUrl": "", "secret": ""},
+        "modelProviders": [], "modelSelection": EMPTY_MODEL_SELECTION.copy(),
         "skills": dict.fromkeys(SKILLS, True), "plugins": dict.fromkeys(PLUGINS, True),
     }
 
@@ -121,8 +123,8 @@ def _key_transform(raw, decrypt=False):
         free(result.data)
 
 
-def _secret_text(account):
-    secret = account["model"].get("secret")
+def _secret_text(provider):
+    secret = provider.get("secret")
     if not secret:
         return ""
     try:
@@ -158,6 +160,140 @@ def _origin(url):
     if not (parts.scheme == "https" or (parts.scheme == "http" and local)):
         raise ValueError("远程服务需要 HTTPS，本机服务支持 HTTP。")
     return parts.scheme, host, port or (443 if parts.scheme == "https" else 80)
+
+
+def _model_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value):
+        raise ValueError("供应商或模型标识无效。")
+    return value
+
+
+def _find(items, item_id):
+    return next((item for item in items if item["id"] == item_id), None)
+
+
+def _model_target(account, provider_id=None, model_id=None):
+    explicit = provider_id is not None or model_id is not None
+    if explicit:
+        if not provider_id or not model_id:
+            raise ValueError("请选择供应商及其下的模型。")
+        provider_id, model_id = _model_id(provider_id), _model_id(model_id)
+    else:
+        selection = account["modelSelection"]
+        provider_id, model_id = selection["providerId"], selection["modelId"]
+    provider = _find(account["modelProviders"], provider_id)
+    model = _find(provider["models"], model_id) if provider else None
+    if explicit and (not provider or not model):
+        raise ValueError("所选模型已不存在，请重新选择。")
+    if explicit and not provider["baseUrl"]:
+        raise ValueError("所选供应商未填写服务地址。")
+    return provider, model
+
+
+def _default_selection(providers):
+    for provider in providers:
+        if provider["baseUrl"] and provider["models"]:
+            return {"providerId": provider["id"], "modelId": provider["models"][0]["id"]}
+    return EMPTY_MODEL_SELECTION.copy()
+
+
+def _migrate_models(account):
+    if "modelProviders" in account:
+        return
+    legacy = account.pop("model", {})
+    providers = []
+    if any(legacy.values()):
+        base = legacy.get("baseUrl", "")
+        model = legacy.get("model", "")
+        providers.append({
+            "id": "legacy", "name": "原有模型供应商", "baseUrl": base,
+            "balanceUrl": legacy.get("balanceUrl", ""), "secret": legacy.get("secret", ""),
+            "models": [{"id": "legacy-model", "name": model, "label": model, "reasoning": True}] if model else [],
+        })
+    account["modelProviders"] = providers
+    account["modelSelection"] = _default_selection(providers)
+
+
+def _normalize_models(models):
+    if not isinstance(models, list) or len(models) > 64:
+        raise ValueError("每个供应商最多可保存 64 个模型。")
+    normalized, seen = [], set()
+    for row in models:
+        if not isinstance(row, dict):
+            raise ValueError("模型配置格式无效。")
+        item_id = _model_id(row["id"]) if "id" in row else uuid.uuid4().hex
+        if item_id in seen:
+            raise ValueError("同一供应商下的模型标识不能重复。")
+        seen.add(item_id)
+        name = _text(row.get("name"), 160, "模型 ID", True)
+        if re.search(r"[\x00-\x1f\x7f]", name):
+            raise ValueError("模型 ID 包含无效字符。")
+        reasoning = row.get("reasoning", True)
+        if type(reasoning) is not bool:
+            raise ValueError("思考强度支持设置无效。")
+        label = _text(row.get("label", ""), 160, "模型显示名称") or name
+        normalized.append(dict(id=item_id, name=name, label=label, reasoning=reasoning))
+    return normalized
+
+
+def _normalize_provider(row, previous, session_key, *, require_address):
+    name = _text(row.get("name"), 120, "供应商名称", True)
+    base = _text(row.get("baseUrl"), 2048, "模型服务地址", require_address)
+    balance = _text(row.get("balanceUrl", ""), 2048, "余额接口地址")
+    origin = _origin(base)
+    changed_origin = origin != _origin(previous.get("baseUrl", ""))
+    if changed_origin and "balanceUrl" not in row:
+        balance = ""
+    if balance and _origin(balance) != origin:
+        raise ValueError("余额接口须与模型接口同源。")
+    secret = "" if changed_origin else previous.get("secret", "")
+    if changed_origin:
+        session_key = None
+    if "apiKey" in row:
+        key = _text(row["apiKey"], 4096, "密钥")
+        if key and (not key.isascii() or re.search(r"[\x00-\x20\x7f]", key)):
+            raise ValueError("密钥包含空白或无效字符。")
+        if key and not origin:
+            raise ValueError("请先填写模型服务地址。")
+        session_key, secret = None, ""
+        if key:
+            try:
+                secret = base64.b64encode(_key_transform(key.encode())).decode()
+            except (ValueError, OSError):
+                # Restricted Windows sessions sometimes lack a DPAPI user profile.
+                session_key = key
+    return dict(id=row["id"], name=name, baseUrl=base.rstrip("/"), balanceUrl=balance, secret=secret,
+                models=_normalize_models(row.get("models", []))), session_key
+
+
+def _legacy_model_update(account, model):
+    """Translate the previous single-model settings request to the selected provider."""
+    previous, selected = _model_target(account)
+    previous = previous or next(iter(account["modelProviders"]), {})
+    row = {**previous, "id": previous.get("id", "legacy"),
+           "name": previous.get("name", "默认模型供应商"), "baseUrl": previous.get("baseUrl", "")}
+    if "baseUrl" in model:
+        row["baseUrl"] = model["baseUrl"]
+        if "balanceUrl" not in model and _origin(_text(row["baseUrl"], 2048, "模型服务地址")) != _origin(previous.get("baseUrl", "")):
+            row.pop("balanceUrl", None)
+    if "balanceUrl" in model:
+        row["balanceUrl"] = model["balanceUrl"]
+    if "apiKey" in model or "key" in model:
+        row["apiKey"] = model["apiKey"] if "apiKey" in model else model["key"]
+    models = row.get("models", [])
+    selected = selected or next(iter(models), None)
+    if "model" in model:
+        slug = _text(model["model"], 160, "模型 ID")
+        matching = next((item for item in models if item["name"] == slug), None)
+        if matching:
+            selected = matching
+        else:
+            models = [item for item in models if not selected or item["id"] != selected["id"]]
+            selected = dict(id=selected["id"] if selected else "legacy-model", name=slug, label=slug, reasoning=True) if slug else None
+            if selected:
+                models.append(selected)
+    row["models"] = models
+    return row, selected
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -265,6 +401,8 @@ class ProfileStore:
         self.created = False
         try:
             self.state = json.loads(self.path.read_text(encoding="utf-8"))
+            for account in self.state["accounts"].values():
+                _migrate_models(account)
         except FileNotFoundError:
             legacy_accounts = self.root / "workspaces"
             try:
@@ -327,21 +465,71 @@ class ProfileStore:
         with self.lock:
             active = self.state["accounts"].get(self.state["activeId"])
             account = active or _account("")
-            model = account["model"]
+            provider, model = _model_target(account)
+            if provider is None and account["modelProviders"]:
+                provider = account["modelProviders"][0]
+                model = next(iter(provider["models"]), None)
+            providers = [self._public_provider(account["id"], item) for item in account["modelProviders"]]
             result = {
                 **self.list_accounts(), "version": VERSION,
                 "account": {"id": active["id"], "name": active["name"]} if active else None,
                 "prefs": {**DEFAULT_PREFS, **account["prefs"]},
-                "model": {k: model[k] for k in ("baseUrl", "model", "balanceUrl")},
+                "model": {"baseUrl": "", "model": "", "balanceUrl": "", "hasKey": False, "keyStorage": "none"},
+                "modelProviders": providers, "modelSelection": account["modelSelection"].copy(),
             }
-            session_only = account["id"] in self.session_keys
-            result["model"]["hasKey"] = bool(model["secret"]) or session_only
-            persistent_storage = "system" if os.name == "nt" else "file"
-            result["model"]["keyStorage"] = "session" if session_only else (persistent_storage if model["secret"] else "none")
+            if provider:
+                public = _find(providers, provider["id"])
+                result["model"].update({k: public[k] for k in ("baseUrl", "balanceUrl", "hasKey", "keyStorage")})
+                result["model"]["model"] = model["name"] if model else ""
             for group, catalog in (("skills", SKILLS), ("plugins", PLUGINS)):
                 result[group] = [{"id": k, "name": title, "description": desc, "enabled": account[group].get(k, True)}
                                  for k, (title, desc) in catalog.items()]
             return result
+
+    def _public_provider(self, account_id, provider):
+        public = {field: provider[field] for field in ("id", "name", "baseUrl", "balanceUrl")}
+        session_only = (account_id, provider["id"]) in self.session_keys
+        saved = bool(provider["secret"])
+        persistent_storage = "system" if os.name == "nt" else "file"
+        return dict(public, models=copy.deepcopy(provider["models"]), hasKey=saved or session_only,
+                    keyStorage="session" if session_only else (persistent_storage if saved else "none"))
+
+    def _replace_providers(self, account, rows, sessions):
+        if not isinstance(rows, list) or len(rows) > 32:
+            raise ValueError("每个账号最多可保存 32 个模型供应商。")
+        providers, retained = [], {}
+        ids = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError("模型供应商配置格式无效。")
+            item_id = _model_id(row["id"]) if "id" in row else uuid.uuid4().hex
+            if item_id in ids:
+                raise ValueError("模型供应商标识不能重复。")
+            ids.add(item_id)
+            previous = _find(account["modelProviders"], item_id) or {}
+            key_id = (account["id"], item_id)
+            provider, session = _normalize_provider(dict(row, id=item_id), previous, sessions.get(key_id),
+                                                    require_address=not previous)
+            providers.append(provider)
+            if session:
+                retained[key_id] = session
+        account["modelProviders"] = providers
+        return retained
+
+    @staticmethod
+    def _set_selection(account, choice, *, explicit):
+        if not isinstance(choice, dict) or set(choice) != {"providerId", "modelId"}:
+            raise ValueError("默认模型选择格式无效。")
+        if choice == EMPTY_MODEL_SELECTION:
+            account["modelSelection"] = EMPTY_MODEL_SELECTION.copy() if explicit else _default_selection(account["modelProviders"])
+            return
+        try:
+            _model_target(account, choice["providerId"], choice["modelId"])
+        except ValueError:
+            if explicit:
+                raise
+            choice = _default_selection(account["modelProviders"])
+        account["modelSelection"] = choice.copy()
 
     def update_settings(self, payload):
         if not isinstance(payload, dict):
@@ -375,68 +563,88 @@ class ProfileStore:
             for field, maximum in (("personalization", 2000), ("voice", 400)):
                 if field in prefs:
                     account["prefs"][field] = _text(prefs[field], maximum, "偏好设置")
-            saved = account["model"]
-            for field in ("baseUrl", "model", "balanceUrl"):
-                if field in model:
-                    saved[field] = _text(model[field], 2048 if field != "model" else 160, "模型配置")
-            saved["baseUrl"] = saved["baseUrl"].rstrip("/")
-            origin = _origin(saved["baseUrl"])
-            session_key = self.session_keys.get(active["id"])
-            if origin != _origin(active["model"]["baseUrl"]):
-                saved["secret"] = ""
-                session_key = None
-                if "balanceUrl" not in model:
-                    saved["balanceUrl"] = ""
-            if saved["balanceUrl"] and _origin(saved["balanceUrl"]) != origin:
-                raise ValueError("余额接口须与模型接口同源。")
-            for key_field in ("apiKey", "key"):
-                if key_field in model:
-                    key = _text(model[key_field], 4096, "密钥")
-                    if key and (not key.isascii() or re.search(r"[\x00-\x20\x7f]", key)):
-                        raise ValueError("密钥包含空白或无效字符。")
-                    if key and not origin:
-                        raise ValueError("请先填写模型服务地址。")
-                    session_key = None
-                    saved["secret"] = ""
-                    if key:
-                        try:
-                            saved["secret"] = base64.b64encode(_key_transform(key.encode())).decode()
-                        except (ValueError, OSError):
-                            # Restricted Windows sessions sometimes lack a DPAPI user profile.
-                            session_key = key
+            sessions = self.session_keys.copy()
+            providers_changed = "modelProviders" in payload or bool(model)
+            if "modelProviders" in payload:
+                if model:
+                    raise ValueError("请使用一种模型设置格式。")
+                retained = self._replace_providers(account, payload["modelProviders"], sessions)
+                sessions = {key: value for key, value in sessions.items() if key[0] != account["id"]}
+                sessions.update(retained)
+            elif model:
+                row, selected = _legacy_model_update(account, model)
+                saved = _find(account["modelProviders"], row["id"]) or {}
+                key_id = (account["id"], row["id"])
+                provider, session = _normalize_provider(row, saved, sessions.get(key_id), require_address=False)
+                if saved:
+                    account["modelProviders"] = [provider if item["id"] == provider["id"] else item
+                                                 for item in account["modelProviders"]]
+                else:
+                    account["modelProviders"].append(provider)
+                if session:
+                    sessions[key_id] = session
+                else:
+                    sessions.pop(key_id, None)
+                account["modelSelection"] = ({"providerId": provider["id"], "modelId": selected["id"]}
+                                             if selected and provider["baseUrl"] else EMPTY_MODEL_SELECTION.copy())
+            if providers_changed or "modelSelection" in payload:
+                self._set_selection(account, payload.get("modelSelection", account["modelSelection"]),
+                                    explicit="modelSelection" in payload)
             for group, catalog in (("skills", SKILLS), ("plugins", PLUGINS)):
                 if group in payload:
                     _change_flags(account[group], payload[group], catalog)
             self._commit(state)
-            if session_key:
-                self.session_keys[active["id"]] = session_key
-            else:
-                self.session_keys.pop(active["id"], None)
-            if model:
-                self.cache.pop(active["id"], None)
+            self.session_keys = sessions
+            if providers_changed:
+                self.cache = {key: value for key, value in self.cache.items() if key[0] != active["id"]}
             return self.get_settings()
 
-    def model_config(self):
+    def model_config(self, provider_id=None, model_id=None, effort=None):
+        if effort is not None and (not isinstance(effort, str) or effort not in MODEL_EFFORTS):
+            raise ValueError("请选择有效的思考强度。")
         with self.lock:
             account = self._active()
-            model = account["model"]
-            return {"base_url": model["baseUrl"], "model": model["model"], "api_key": self.session_keys.get(account["id"]) or _secret_text(account),
-                    "skills": account["skills"].copy(), "plugins": account["plugins"].copy(),
-                    "personalization": account["prefs"].get("personalization", ""), "language": account["prefs"]["language"]}
+            provider, model = _model_target(account, provider_id, model_id)
+            config = {"base_url": "", "model": "", "api_key": "", "provider_id": "", "model_id": "",
+                      "provider_name": "", "model_label": "", "reasoning": False, "supports_reasoning": False,
+                      "skills": account["skills"].copy(), "plugins": account["plugins"].copy(),
+                      "personalization": account["prefs"].get("personalization", ""), "language": account["prefs"]["language"]}
+            if model and provider:
+                key = self.session_keys.get((account["id"], provider["id"])) or _secret_text(provider)
+                config.update(base_url=provider["baseUrl"], model=model["name"], api_key=key,
+                              provider_id=provider["id"], model_id=model["id"], provider_name=provider["name"],
+                              model_label=model["label"], reasoning=model["reasoning"],
+                              supports_reasoning=model["reasoning"])
+                if effort and effort != "auto":
+                    if not model["reasoning"]:
+                        raise ValueError("该模型未启用思考强度，请选择自动。")
+                    config["reasoning_effort"] = effort
+            return config
 
-    def quota(self, refresh=False, account_id=None):
+    def quota(self, refresh=False, account_id=None, provider_id=None, model_id=None):
         with self.lock:
             if account_id is not None and account_id != self.state["activeId"]:
                 raise RuntimeError("当前账号已切换，请刷新页面后重试。")
             if not self.state["activeId"]:
                 return _quota_result("unconfigured", "请先选择本机账号。")
             account = self._active()
-            cached = self.cache.get(account["id"])
+            if provider_id is not None and model_id is None:
+                provider = _find(account["modelProviders"], _model_id(provider_id))
+                if provider is None:
+                    raise ValueError("所选供应商已不存在，请重新选择。")
+            else:
+                provider, _ = _model_target(account, provider_id, model_id)
+                if provider is None:
+                    provider = next(iter(account["modelProviders"]), None)
+            if provider is None or not provider["baseUrl"]:
+                return _quota_result("unconfigured", "尚未接入模型服务。")
+            key_id = (account["id"], provider["id"])
+            cached = self.cache.get(key_id)
             if not refresh and cached and time.monotonic() - cached[0] < 30:
                 return copy.deepcopy(cached[1])
-            session_key = self.session_keys.get(account["id"])
-            config = {**account["model"], "key": session_key or _secret_text(account)}
+            session_key = self.session_keys.get(key_id)
         try:
+            config = {**provider, "key": session_key or _secret_text(provider)}
             result = _provider_quota(config)
         except HTTPError as exc:
             result = _quota_result("error", f"供应商返回 HTTP {exc.code}，请检查接口与密钥权限。")
@@ -446,9 +654,11 @@ class ProfileStore:
             result = _quota_result("error", "供应商响应格式不受支持。")
         with self.lock:
             current = self.state["accounts"].get(account["id"])
-            if self.state["activeId"] != account["id"] or not current or current["model"] != account["model"] or self.session_keys.get(account["id"]) != session_key:
+            current_provider = _find(current["modelProviders"], provider["id"]) if current else None
+            if (self.state["activeId"] != account["id"] or current_provider != provider
+                    or self.session_keys.get(key_id) != session_key):
                 return _quota_result("unavailable", "当前设置已更改，请刷新额度。")
-            self.cache[account["id"]] = time.monotonic(), result
+            self.cache[key_id] = time.monotonic(), result
         return copy.deepcopy(result)
 
     def feedback(self, text):

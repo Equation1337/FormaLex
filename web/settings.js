@@ -1,16 +1,12 @@
+import {openKnowledge} from './knowledge.js';
+
 const paths = {
   settings: '<path d="M3 7h7m6 0h5M3 17h3m6 0h9"/><rect x="10" y="4.5" width="6" height="5" rx="1.4"/><rect x="6" y="14.5" width="6" height="5" rx="1.4"/>',
   download: '<path d="M12 3v11m-4-4 4 4 4-4M4 16v4h16v-4"/>',
   upload: '<path d="M12 16V5m-4 4 4-4 4 4M4 16v4h16v-4"/>',
-  citations: '<path d="M9 16H5v-5a4 4 0 0 1 4-4m8 9h-4v-5a4 4 0 0 1 4-4"/><path d="M5 12h4v4m4-4h4v4"/>',
-  outline: '<rect x="3" y="3" width="6" height="5" rx="1"/><path d="M6 8v11h5m-5-7h5"/><path d="M13 10h8v4h-8zm0 7h8v4h-8z"/>',
-  proofread: '<path d="m7 16 2 2 5-5M4 6h15M4 10h10M16 18h4"/>',
-  latex: '<path d="m7 8-4 4 4 4m10-8 4 4-4 4m-6 3 3-14"/>',
   account: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/>',
   data: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 4 16 4 16 0V5M4 12v7c0 4 16 4 16 0v-7"/>',
   model: '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3m4 4h3m-3 6h3M9 19v3m6-3v3M2 9h3m-3 6h3"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
-  skills: '<path d="m12 3 2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2zM19 16v4m-2-2h4"/>',
-  plugins: '<path d="m8 8 8 8m-5-11 2-2m4 8 2-2M7 7l10 10-2 2a5 5 0 0 1-7-7l-3 3M7 18l-4 4"/>',
   appearance: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
   language: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
   voice: '<path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
@@ -20,18 +16,16 @@ const paths = {
 };
 const names = {
   account: ['账号管理', 'Accounts'], data: ['数据管理', 'Data'],
-  model: ['模型设置', 'Model connection'], skills: ['技能', 'Skills'],
-  plugins: ['插件', 'Plugins'], appearance: ['外观与个性化', 'Appearance'],
+  model: ['模型设置', 'Models'], appearance: ['外观与个性化', 'Appearance'],
   language: ['语言', 'Language'], voice: ['朗读音色', 'Reading voice'],
   about: ['版本与服务协议', 'Version & terms'], help: ['帮助与反馈', 'Help & feedback'],
 };
 const sections = [
-  [['工作区', 'Workspace'], ['account', 'data']],
-  [['智能工具', 'Tools'], ['model', 'skills', 'plugins']],
+  [['工作区', 'Workspace'], ['account', 'data', 'model']],
   [['偏好设置', 'Preferences'], ['appearance', 'language', 'voice']],
   [['关于', 'About'], ['about', 'help']],
 ];
-const aliases = { accounts: 'account', backup: 'data', models: 'model', quota: 'model', latex: 'plugins', theme: 'appearance', personalization: 'appearance', font: 'appearance', update: 'about', terms: 'about', feedback: 'help' };
+const aliases = { accounts: 'account', backup: 'data', models: 'model', quota: 'model', theme: 'appearance', personalization: 'appearance', font: 'appearance', update: 'about', terms: 'about', feedback: 'help' };
 let view;
 
 function escapeHtml(value) {
@@ -135,25 +129,104 @@ function accountPanel(s) {
     form('create-account', field(tr('显示名称', 'Display name'), '<input type="text" name="name" maxlength="60" required autocomplete="off">'), tr('创建并进入', 'Create and open'));
 }
 function dataPanel() {
-  return list(row(tr('导出项目备份', 'Back up projects'), tr('下载当前账号的项目数据。', 'Download project data for the current profile.'), button('backup', tr('下载备份', 'Download')), 'download') +
+  return list(row(tr('本地加密知识库', 'Encrypted local library'), tr('整理可跨项目复用的文档、说明、数据和表格。', 'Organize documents, notes, data, and tables for use across projects.'), button('knowledge', tr('打开知识库', 'Open library')), 'data') +
+    row(tr('导出项目备份', 'Back up projects'), tr('下载当前账号的项目数据。', 'Download project data for the current profile.'), button('backup', tr('下载备份', 'Download')), 'download') +
     row(tr('导入项目备份', 'Restore projects'), tr('导入的项目将另存为新项目，保留现有项目。', 'Imported projects are added as new projects. Existing projects are kept.'), button('pick-backup', tr('选择文件', 'Choose file')), 'upload')) +
     '<input type="file" accept=".json,application/json" name="backup-file" hidden>';
 }
+function modelDraft(s = view.settings) {
+  if (!view.modelDraft) {
+    const providers = (s.modelProviders || []).map(p => ({...p,models:p.models.map(m => ({...m}))}));
+    const selection = s.modelSelection || {};
+    view.modelDraft = {providers, selection:{...selection}, providerId:selection.providerId || providers[0]?.id};
+  }
+  return view.modelDraft;
+}
+function currentProvider(draft = modelDraft()) {
+  return draft.providers.find(p => p.id === draft.providerId);
+}
+function isDefault(draft, provider, modelId) {
+  return draft.selection?.providerId === provider.id && draft.selection.modelId === modelId;
+}
+function normalizeDefault(draft) {
+  const selected = draft.providers.find(p => p.id === draft.selection?.providerId);
+  if (selected?.baseUrl && selected.models.some(m => m.id === draft.selection.modelId)) return;
+  const first = draft.providers.find(p => p.baseUrl && p.models.length);
+  draft.selection = first ? {providerId:first.id,modelId:first.models[0].id} : {providerId:'',modelId:''};
+}
+function readActiveProvider() {
+  const draft = modelDraft();
+  const provider = currentProvider(draft);
+  const formNode = view.dialog.querySelector('[data-form="model"]');
+  if (!provider || !formNode) return draft;
+  const data = new FormData(formNode);
+  for (const name of ['name','baseUrl','balanceUrl','apiKey']) provider[name] = String(data.get(name) || '').trim();
+  provider.removeKey = data.has('removeKey');
+  for (const [index, node] of [...formNode.querySelectorAll('[data-model-row]')].entries()) {
+    const model = provider.models[index];
+    model.name = node.querySelector('[name="modelName"]').value.trim();
+    model.label = node.querySelector('[name="modelLabel"]').value.trim();
+    model.reasoning = node.querySelector('[name="modelReasoning"]').checked;
+  }
+  return draft;
+}
+function savedQuotaSelection() {
+  const id = view.modelDraft?.providerId;
+  const provider = (view.settings?.modelProviders || []).find(p => p.id === id);
+  if (!provider?.models.length) return null;
+  const selection = view.settings.modelSelection;
+  const model = (selection?.providerId === id && provider.models.find(m => m.id === selection.modelId)) || provider.models[0];
+  return {providerId:provider.id,modelId:model.id};
+}
+function valueInput(name, value, type = 'text', attributes = '') {
+  return '<input type="' + type + '" name="' + name + '" value="' + escapeHtml(value) + '" ' + attributes + '>';
+}
 function modelPanel(s) {
-  const m = s.model || {};
-  return note(tr('写作任务使用此账号配置的 OpenAI 兼容接口。保存后，新任务会使用新的模型设置。', 'Writing tasks use the OpenAI-compatible endpoint configured for this profile. Changes apply to new tasks.')) +
-    form('model',
-      field(tr('接口地址', 'API base URL'), '<input type="url" name="baseUrl" placeholder="https://api.example.com/v1" value="' + escapeHtml(m.baseUrl) + '">') +
-      field(tr('模型名称', 'Model name'), '<input type="text" name="model" placeholder="model-id" value="' + escapeHtml(m.model) + '">') +
-      field('API Key', '<input type="password" name="apiKey" spellcheck="false" autocomplete="new-password" placeholder="' +
-        (m.hasKey ? tr('已保存，留空沿用', 'Saved, leave blank to keep') : tr('输入密钥', 'Enter an API key')) + '">') +
-      (m.keyStorage === 'session' ? note(tr('密钥仅在本次运行中有效，重启后需重新填写。','The key is available for this session. Enter it again after restarting the app.')) : '') +
-      (m.keyStorage === 'file' ? note(tr('密钥保存在仅当前系统用户可读写的本地文件中。','The key is stored in a local file readable and writable only by your system user.')) : '') +
-      (m.hasKey ? '<label class="fls-check"><input type="checkbox" name="removeKey">' + tr('清除已保存的密钥', 'Remove the saved API key') + '</label>' : '') +
-      field(tr('同源额度接口（可选）', 'Same-origin balance URL (optional)'), '<input type="url" name="balanceUrl" placeholder="https://api.example.com/balance" value="' + escapeHtml(m.balanceUrl) + '">'),
-      tr('保存模型设置', 'Save connection')) +
-    heading(tr('可用额度', 'Available credit')) +
-    list(row(tr('供应商返回的额度', 'Provider-reported balance'), view.quotaText || tr('正在查询额度…', 'Checking balance…'), button('quota', tr('刷新额度', 'Refresh balance'))));
+  const draft = modelDraft(s);
+  const provider = currentProvider(draft);
+  const listLabel = tr('供应商', 'Provider');
+  const picker = provider ? field(listLabel, '<select name="providerPicker">' +
+    draft.providers.map((p,i) => option(p.id,p.name || tr('供应商 ', 'Provider ') + (i+1),provider.id)).join('') + '</select>') : '';
+  const addProvider = button('add-provider', tr('添加供应商','Add provider'), {primary:!provider});
+  const intro = note(tr('为每个供应商填写接口和模型。保存后，可在对话中选择使用的模型。', 'Set up the endpoint and models for each provider. Once saved, choose a model in the conversation.'));
+  const toolbar = '<div class="fls-model-toolbar">' + picker + addProvider + '</div>';
+  if (!provider) return intro + toolbar + (s.modelProviders?.length ? form('model','',tr('保存模型设置','Save model settings')) : '');
+  const modelRows = provider.models.map((m,i) => {
+    const defaultModel = isDefault(draft,provider,m.id);
+    return '<div class="fls-model-card" data-model-row="' + escapeHtml(m.id) + '">' +
+      '<div class="fls-model-card-title"><strong>' + tr('模型 ','Model ') + (i+1) + '</strong>' +
+      (defaultModel ? '<span>' + tr('默认模型','Default model') + '</span>' : '') + '</div>' +
+      '<div class="fls-model-fields">' +
+      field(tr('模型 ID', 'Model ID'), valueInput('modelName',m.name,'text','placeholder="model-id" maxlength="160" required')) +
+      field(tr('显示名称（可选）', 'Display name (optional)'), valueInput('modelLabel',m.label,'text','maxlength="160"')) + '</div>' +
+      '<div class="fls-actions"><label class="fls-check"><input type="checkbox" name="modelReasoning"' +
+      (m.reasoning !== false ? ' checked' : '') + '>' + tr('支持思考强度','Supports reasoning effort') + '</label>' +
+      (defaultModel ? '' : button('default-model',tr('设为默认','Set as default'),{value:m.id})) +
+      button('remove-model',tr('移除模型','Remove model'),{value:m.id}) + '</div></div>';
+  }).join('');
+  const saved = s.modelProviders.find(p => p.id === provider.id);
+  const addressRequired = !saved || saved.baseUrl;
+  const providerFields =
+    field(tr('供应商名称','Provider name'),valueInput('name',provider.name,'text','maxlength="120" required')) +
+    field(tr('接口地址（OpenAI 兼容）','OpenAI-compatible API base URL'),
+      valueInput('baseUrl',provider.baseUrl,'url','placeholder="https://api.example.com/v1" maxlength="2048"' + (addressRequired ? ' required' : ''))) +
+    field('API Key', '<input type="password" name="apiKey" spellcheck="false" autocomplete="new-password" maxlength="4096" placeholder="' +
+      (provider.hasKey ? tr('已保存，留空沿用', 'Saved, leave blank to keep') : tr('输入密钥', 'Enter an API key')) + '">') +
+    (provider.keyStorage === 'session' ? note(tr('密钥仅在本次运行中有效，重启后需重新填写。','The key is available for this session. Enter it again after restarting the app.')) : '') +
+    (provider.keyStorage === 'file' ? note(tr('密钥保存在仅当前系统用户可读写的本地文件中。','The key is stored in a local file readable and writable only by your system user.')) : '') +
+    (provider.hasKey ? '<label class="fls-check"><input type="checkbox" name="removeKey"' +
+      (provider.removeKey ? ' checked' : '') + '>' + tr('清除已保存的密钥', 'Remove the saved API key') + '</label>' : '') +
+    field(tr('同源额度接口（可选）', 'Same-origin balance URL (optional)'),
+      valueInput('balanceUrl',provider.balanceUrl,'url','placeholder="https://api.example.com/balance" maxlength="2048"'));
+  const addModel = button('add-model',tr('添加模型','Add model'));
+  const removeProvider = button('remove-provider',tr('移除供应商','Remove provider'));
+  const fields = providerFields + heading(tr('模型列表','Models')) + modelRows +
+    '<div class="fls-actions fls-model-actions">' + addModel + removeProvider + '</div>';
+  const quota = savedQuotaSelection() ? heading(tr('可用额度', 'Available credit')) +
+    '<div class="fls-model-quota">' +
+    list(row(tr('已保存连接的额度', 'Balance for the saved connection'),
+      view.quotaText || tr('正在查询额度…', 'Checking balance…'), button('quota', tr('刷新额度', 'Refresh balance')))) + '</div>' : '';
+  return intro + toolbar + form('model',fields,tr('保存模型设置','Save model settings')) + quota;
 }
 const providerMessages = {
   '尚未接入模型服务。': 'Connect a model provider to view its balance.',
@@ -187,11 +260,15 @@ async function readQuota(force = false) {
   const account = current.settings.account.id;
   const sequence = ++current.quotaSequence;
   clearTimeout(current.quotaTimer);
+  const selection = savedQuotaSelection();
+  if (!selection) return;
   try {
-    const quota = await api(force ? 'quota?refresh=1' : 'quota');
+    const query = new URLSearchParams(selection);
+    if (force) query.set('refresh','1');
+    const quota = await api('quota?' + query);
     if (view !== current || current.section !== 'model' || current.settings?.account?.id !== account || current.quotaSequence !== sequence) return;
     current.quotaText = quotaMessage(quota);
-    const label = current.dialog.querySelector('.fls-content .fls-row .fls-note');
+    const label = current.dialog.querySelector('.fls-model-quota .fls-note');
     if (label) label.textContent = current.quotaText;
     if (force) {
       announce('quota',{quota});
@@ -199,7 +276,7 @@ async function readQuota(force = false) {
     }
   } catch (error) {
     if (view !== current || current.quotaSequence !== sequence || current.section !== 'model') return;
-    const label = current.dialog.querySelector('.fls-content .fls-row .fls-note');
+    const label = current.dialog.querySelector('.fls-model-quota .fls-note');
     if (label) label.textContent = error.message;
     if (force) status('',false);
   } finally {
@@ -207,27 +284,6 @@ async function readQuota(force = false) {
       current.quotaTimer = setTimeout(() => readQuota(),60000);
     }
   }
-}
-const capabilities = {
-  citations:[['引文追踪','Citation tracking'],['整理文中引用和导入的参考资料。','Relate citations in the draft to imported references.']],
-  outline:[['提纲规划','Outline planning'],['根据写作要求规划章节结构。','Plan sections from the project brief.']],
-  proofread:[['文字审校','Proofreading'],['检查草稿的表述和一致性。','Review draft wording and consistency.']],
-  latex:[['LaTeX 排版','LaTeX typesetting'],['使用本机排版工具编译终稿。','Compile the manuscript with a local typesetting engine.']],
-  readAloud:[['语音朗读','Read aloud'],['使用设备提供的音色朗读正文。','Read the manuscript with voices supplied by your device.']],
-};
-function capabilitiesPanel(s, group) {
-  const items = s[group] || [];
-  let html = list(items.map(item => {
-    const metadata = capabilities[item.id];
-    const name = metadata ? tr(...metadata[0]) : item.name;
-    const desc = metadata ? tr(...metadata[1]) : item.description;
-    return row(name, desc, '<button type="button" class="fls-toggle" data-action="capability" data-value="' + escapeHtml(item.id) +
-      '" aria-label="' + escapeHtml(name) + '" role="switch" aria-checked="' + !!item.enabled + '"></button>', item.id === 'readAloud' ? 'voice' : item.id);
-  }).join(''));
-  if (group === 'plugins') {
-    html += heading(tr('LaTeX 引擎', 'LaTeX engine')) + '<div class="fls-block" id="fls-latex"></div>';
-  }
-  return html;
 }
 function appearancePanel(p) {
   return heading(tr('日夜间模式', 'Theme')) + choices('theme', p.theme || 'light', [
@@ -259,7 +315,7 @@ function voicePanel(s) {
   const supported = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
   const enabled = (s.plugins || []).find(p => p.id === 'readAloud')?.enabled !== false;
   const details = !supported ? tr('此浏览器未提供朗读服务。', 'This browser does not provide a speech service.') : !enabled ?
-    tr('在插件设置中开启语音朗读后即可试听。', 'Enable the Read aloud plugin to preview voices.') :
+    tr('在「模板与扩展」开启语音朗读后即可试听。', 'Enable Read aloud in Templates & extensions to preview voices.') :
     tr('可用音色取决于浏览器和系统安装的语音包。', 'Voices depend on your browser and the speech packs installed on this device.');
   return note(details) + field(tr('朗读音色', 'Reading voice'), '<select name="voice"' + (!supported ? ' disabled' : '') + '>' + voiceOptions(s.prefs) + '</select>') +
     button('preview-voice', tr('试听音色', 'Preview voice'), {disabled: !supported || !enabled});
@@ -281,7 +337,7 @@ function helpPanel() {
     form('feedback', field(tr('问题或建议', 'Issue or suggestion'), '<textarea name="message" maxlength="4000" required></textarea>'), tr('保存反馈', 'Save feedback'));
 }
 const panels = {
-  account:accountPanel, data:dataPanel, model:modelPanel, skills:s => capabilitiesPanel(s,'skills'), plugins:s => capabilitiesPanel(s,'plugins'),
+  account:accountPanel, data:dataPanel, model:modelPanel,
   appearance:s => appearancePanel(s.prefs || {}), language:s => languagePanel(s.prefs || {}), voice:voicePanel, about:aboutPanel, help:helpPanel,
 };
 function render(preserveScroll = false) {
@@ -292,45 +348,14 @@ function render(preserveScroll = false) {
   const scroll = preserveScroll ? content.scrollTop : 0;
   if (view.settings) {
     content.innerHTML = panels[view.section](view.settings);
+    if (view.section === 'model') {
+      const secret = content.querySelector('[name="apiKey"]');
+      if (secret) secret.value = currentProvider()?.apiKey || '';
+    }
   } else {
     content.innerHTML = note(tr('正在读取设置…','Loading settings…'));
   }
-  if (view.section === 'plugins' && view.settings?.account) paintLatex();
   content.scrollTop = scroll;
-}
-function paintLatex() {
-  const host = view?.dialog.querySelector('#fls-latex');
-  if (!host) return;
-  const info = view.latex;
-  if (!info) {
-    host.innerHTML = note(tr('正在检测排版引擎…','Detecting the typesetting engine…'));
-    return;
-  }
-  const title = info.available ? tr('已就绪','Ready') + (info.engine ? ' · ' + info.engine : '') : info.installing ?
-    tr('正在安装…','Installing…') : tr('尚未就绪','Unavailable');
-  const latexEnabled = view.settings?.plugins?.find(item => item.id === 'latex')?.enabled !== false;
-  host.innerHTML = list(row(title, info.message || '', info.installSupported && !info.available ?
-    button('install-latex', tr('安装 LaTeX', 'Install LaTeX'), {disabled: !!info.installing || !latexEnabled}) :
-    button('detect-latex', tr('重新检测','Check again'), {disabled: !!info.installing}))) +
-    (info.log?.length ? '<details class="fls-detail"><summary>' + tr('安装日志', 'Installation log') + '</summary><pre class="fls-log">' +
-      escapeHtml(Array.isArray(info.log) ? info.log.slice(-20).join('\n') : String(info.log).slice(-4000)) + '</pre></details>' : '');
-}
-async function readLatex(initial) {
-  const current = view;
-  if (!current || current.section !== 'plugins' || !current.settings?.account) return;
-  clearTimeout(current.poll);
-  const sequence = ++current.latexSequence;
-  try {
-    const result = initial || await api('latex');
-    if (current !== view || sequence !== current.latexSequence || current.section !== 'plugins') return;
-    current.latex = result;
-    paintLatex();
-    if (result.installing) current.poll = setTimeout(() => readLatex(), 1800);
-  } catch (error) {
-    if (current !== view || sequence !== current.latexSequence) return;
-    current.latex = {available:false, message:error.message};
-    paintLatex();
-  }
 }
 async function refresh(reason, result, extra) {
   const current = view;
@@ -341,23 +366,27 @@ async function refresh(reason, result, extra) {
   }
   current.settings = settings;
   if (reason === 'account' || reason === 'model') current.quotaText = '';
+  if (reason === 'model') {
+    const previous = current.modelDraft?.providerId;
+    current.modelDraft = null;
+    const draft = modelDraft(settings);
+    if (draft.providers.some(p => p.id === previous)) draft.providerId = previous;
+  }
   if (reason === 'account') {
+    current.modelDraft = null;
     current.updateText = '';
-    current.latex = null;
     window.speechSynthesis?.cancel();
   }
   render(true);
   if (reason) announce(reason, extra);
-  if (current.section === 'plugins') readLatex();
   if (current.section === 'model') readQuota();
 }
 function openSection(section) {
-  clearTimeout(view.poll);
+  if (view.section === 'model' && view.settings?.account) readActiveProvider();
   clearTimeout(view.quotaTimer);
   view.section = names[section] ? section : (aliases[section] || 'account');
   status('');
   render();
-  if (view.section === 'plugins') readLatex();
   if (view.section === 'model') readQuota();
 }
 async function changePreference(key, value) {
@@ -406,6 +435,33 @@ function previewVoice() {
   synthesizer.speak(utterance);
   status(tr('正在试听。','Playing preview.'));
 }
+function newModel() {
+  return {id:crypto.randomUUID(),name:'',label:'',reasoning:true};
+}
+function editModelDraft(action, id) {
+  const draft = readActiveProvider();
+  const provider = currentProvider(draft);
+  if (action === 'add-provider') {
+    draft.providerId = crypto.randomUUID();
+    draft.providers.push({id:draft.providerId,name:'',baseUrl:'',balanceUrl:'',models:[newModel()]});
+  } else if (action === 'remove-provider') {
+    draft.providers = draft.providers.filter(p => p.id !== provider.id);
+    draft.providerId = draft.providers[0]?.id;
+  } else if (action === 'add-model') {
+    provider.models.push(newModel());
+  } else if (action === 'remove-model') {
+    provider.models = provider.models.filter(m => m.id !== id);
+  } else if (action === 'default-model') {
+    draft.selection = {providerId:provider.id,modelId:id};
+  }
+  normalizeDefault(draft);
+  if (provider?.id !== draft.providerId) view.quotaText = '';
+  render(true);
+  if (action === 'add-provider') view.dialog.querySelector('[data-form="model"] [name="name"]')?.focus();
+  if (action === 'add-model') [...view.dialog.querySelectorAll('[name="modelName"]')].at(-1)?.focus();
+  status('');
+  readQuota();
+}
 async function clickAction(action, node) {
   const current = view;
   switch (action) {
@@ -417,27 +473,17 @@ async function clickAction(action, node) {
       if (current === view) status(action === 'logout' ? tr('已退出本机账号。','Signed out of the local profile.') : tr('已切换账号。','Profile switched.'));
       return;
     }
+    case 'knowledge': openKnowledge({accountId:current.settings.account?.id}); return;
     case 'backup': downloadBackup(await api('backup')); status(tr('备份已准备下载。','Backup is ready to download.')); return;
     case 'pick-backup': status(''); current.dialog.querySelector('[name="backup-file"]').click(); return;
+    case 'add-provider':
+    case 'remove-provider':
+    case 'add-model':
+    case 'remove-model':
+    case 'default-model': editModelDraft(action,node.dataset.value); return;
     case 'quota': await readQuota(true); return;
-    case 'capability': {
-      const group = current.section;
-      const enabled = node.getAttribute('aria-checked') !== 'true';
-      const result = await api('settings',{[group]:{[node.dataset.value]:enabled}});
-      await refresh('capabilities',result);
-      status(tr('设置已保存。','Settings saved.'));
-      return;
-    }
     case 'preference': await changePreference(node.dataset.field,node.dataset.field === 'fontSize' ? Number(node.dataset.value) : node.dataset.value); return;
     case 'preview-voice': previewVoice(); return;
-    case 'detect-latex': await readLatex(); status(''); return;
-    case 'install-latex': {
-      const result = await api('latex/install',{});
-      if (view !== current) return;
-      await readLatex(result);
-      status(result.message || tr('已提交安装请求。','Installation requested.'));
-      return;
-    }
     case 'update': {
       const info = await api('update');
       if (view !== current) return;
@@ -482,13 +528,25 @@ async function submitForm(formNode) {
       return;
     }
     case 'model': {
-      const model = {baseUrl:value('baseUrl'),model:value('model'),balanceUrl:value('balanceUrl')};
-      if (value('apiKey') && data.has('removeKey')) throw new Error(tr('请在填写新密钥和清除原密钥之间选择一项。','Choose either a new key or removal of the saved key.'));
-      if (data.has('removeKey')) model.apiKey = '';
-      else if (value('apiKey')) model.apiKey = value('apiKey');
-      const result = await api('settings',{model});
+      const draft = readActiveProvider();
+      normalizeDefault(draft);
+      const modelProviders = draft.providers.map(p => {
+        const {id,name,baseUrl,balanceUrl,models,apiKey,removeKey} = p;
+        const saved = view.settings.modelProviders.find(p => p.id === id);
+        if (!name || (!baseUrl && (!saved || saved.baseUrl)) || models.some(m => !m.name) || (apiKey && removeKey)) {
+          draft.providerId = id;
+          render(true);
+          throw new Error(apiKey && removeKey ?
+            tr('请在填写新密钥和清除原密钥之间选择一项。','Choose either a new key or removal of the saved key.') :
+            tr('请填写供应商名称、接口地址和模型 ID。','Enter the provider name, API base URL, and model IDs.'));
+        }
+        const provider = {id,name,baseUrl,balanceUrl,models};
+        if (removeKey || apiKey) provider.apiKey = removeKey ? '' : apiKey;
+        return provider;
+      });
+      const result = await api('settings',{modelProviders,modelSelection:draft.selection});
       await refresh('model',result);
-      status(tr('模型连接设置已保存。','Model connection settings saved.'));
+      status(tr('模型设置已保存。','Model settings saved.'));
       return;
     }
     case 'personalization': await changePreference('personalization',value('personalization')); return;
@@ -529,6 +587,14 @@ function bind(current) {
   });
   d.addEventListener('change', event => {
     const input = event.target;
+    if (input.name === 'providerPicker') {
+      const draft = readActiveProvider();
+      draft.providerId = input.value;
+      current.quotaText = '';
+      render(true);
+      current.dialog.querySelector('[name="providerPicker"]')?.focus();
+      readQuota();
+    }
     if (input.name === 'language' || input.name === 'voice') {
       perform(input, async () => {
         try { await changePreference(input.name,input.value); }
@@ -545,7 +611,6 @@ function bind(current) {
   current.media.addEventListener?.('change',repaint);
   window.speechSynthesis?.addEventListener('voiceschanged',voicesChanged);
   d.addEventListener('close',() => {
-    clearTimeout(current.poll);
     clearTimeout(current.quotaTimer);
     current.media.removeEventListener?.('change',repaint);
     window.speechSynthesis?.removeEventListener('voiceschanged',voicesChanged);
@@ -568,7 +633,7 @@ export async function openSettings(section = 'account') {
   dialog.className = 'fls-dialog';
   dialog.innerHTML = '<div class="fls-shell"><aside class="fls-sidebar"><div class="fls-sidebar-heading"><span class="fls-heading-icon">' + icon('settings') + '</span><h2></h2></div><nav class="fls-side-scroll"></nav></aside><section class="fls-panel"><div class="fls-topbar"><h2></h2><button type="button" class="fls-close">' + icon('close') + '</button></div><div class="fls-content"></div><div class="fls-status" role="status" aria-live="polite"></div></section></div>';
   document.body.append(dialog);
-  const current = {dialog,settings:null,section:'account',media:window.matchMedia('(prefers-color-scheme: dark)'),latexSequence:0,quotaSequence:0,working:false};
+  const current = {dialog,settings:null,section:'account',media:window.matchMedia('(prefers-color-scheme: dark)'),quotaSequence:0,working:false};
   view = current;
   bind(current);
   openSection(section);

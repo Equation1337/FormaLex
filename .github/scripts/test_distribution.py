@@ -20,7 +20,13 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from smoke import exercise, http_client
+from smoke import exercise, exercise_studio, exercise_template_model, http_client
+from smoke_advanced import exercise_advanced
+from smoke_models import exercise_models
+from smoke_research import exercise_research
+from smoke_review import exercise_review
+from smoke_sample_formats import exercise_sample_formats
+from smoke_word import exercise_word
 
 
 def unpack(package, temp, arch):
@@ -185,6 +191,16 @@ def main():
             article = request("/api/projects/" + project)
             assert len(article["versions"]) == 4 and article["sources"] and article["messages"]
             check_exports(request, origin, article)
+            request("/api/accounts", {"action": "create", "name": "Packaged studio fixture"})
+            exercise_studio(request)
+            exercise_template_model(request)
+            print("PASS packaged template and extension workflows")
+            exercise_word(request)
+            exercise_review(request)
+            exercise_advanced(request, data)
+            exercise_sample_formats(request)
+            exercise_models(request)
+            exercise_research(request)
     with package.open("rb") as contents:
         checksum = hashlib.file_digest(contents, "sha256").hexdigest()
     package.with_name(package.name + ".sha256").write_text(

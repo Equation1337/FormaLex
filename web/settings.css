@@ -159,7 +159,7 @@
 .fls-dialog :is(input, select, textarea):focus-visible { outline-offset: 1px; }
 .fls-dialog textarea { resize: vertical; min-height: 90px; }
 .fls-dialog input::placeholder, .fls-dialog textarea::placeholder { color: var(--fs-muted); opacity: .82; }
-.fls-dialog input[name="baseUrl"], .fls-dialog input[name="model"], .fls-dialog input[name="balanceUrl"], .fls-dialog code, .fls-log { font-family: "IBM Plex Mono", Consolas, monospace; }
+.fls-dialog input[name="baseUrl"], .fls-dialog input[name="modelName"], .fls-dialog input[name="balanceUrl"], .fls-dialog code { font-family: "IBM Plex Mono", Consolas, monospace; }
 .fls-dialog .fls-btn, .fls-dialog .fls-link {
   display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 7px;
   min-height: 36px; padding: 7px 14px;
@@ -179,10 +179,31 @@
 .fls-dialog form:is([data-form="create-account"], [data-form="rename-account"]) .fls-btn { min-height: 40px; }
 .fls-check { display: flex; gap: 8px; align-items: center; margin: 0 0 16px; font-size: .86em; color: var(--fs-muted); }
 .fls-check input { accent-color: var(--fs-accent); }
-.fls-toggle { appearance: none; flex: none; position: relative; width: 38px; height: 22px; padding: 0; background: var(--fs-side); border: 1px solid var(--fs-line-strong); border-radius: 18px; }
-.fls-toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; background: var(--fs-muted); border-radius: 50%; transition: transform .14s; }
-.fls-toggle[aria-checked="true"] { background: var(--fs-accent); border-color: var(--fs-accent); }
-.fls-toggle[aria-checked="true"]::after { background: var(--fs-paper); transform: translateX(16px); }
+.fls-model-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  padding-bottom: 15px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--fs-line);
+}
+.fls-model-toolbar .fls-field { flex: 1; margin: 0; }
+.fls-model-toolbar .fls-btn { min-height: 40px; }
+.fls-model-card {
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border: 1px solid var(--fs-line);
+  border-radius: 8px;
+  background: var(--fs-surface);
+}
+.fls-model-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; font-size: .85em; }
+.fls-model-card-title span { padding: 1px 7px; border-radius: 5px; background: var(--fs-soft); color: var(--fs-accent); }
+.fls-model-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.fls-model-card .fls-field { margin-bottom: 10px; }
+.fls-model-card .fls-check { margin-bottom: 0; margin-inline-end: auto; font-weight: 500; }
+.fls-model-card .fls-btn { min-height: 30px; padding: 4px 9px; }
+.fls-model-actions { margin: 12px 0 18px; }
 .fls-choices { display: flex; flex-wrap: wrap; gap: 7px; }
 .fls-dialog .fls-choice[aria-pressed="true"] { border-color: var(--fs-accent); color: var(--fs-accent); background: var(--fs-soft); }
 .fls-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--fs-preview); }
@@ -208,7 +229,6 @@
 .fls-status { margin: 0 var(--fs-gutter) 13px; color: var(--fs-accent); font-size: .83em; overflow-wrap: anywhere; }
 .fls-status:empty { display: none; }
 .fls-status[data-error="true"] { color: var(--fs-error); }
-.fls-log { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: var(--fs-side); border-radius: 6px; font-size: .8em; }
 @media (max-width: 900px) and (min-width: 681px) {
   .fls-dialog { width: calc(100vw - 32px); height: calc(100dvh - 32px); --fs-gutter: 24px; }
   .fls-shell { grid-template-columns: minmax(175px,23%) minmax(0,1fr); }
@@ -245,4 +265,6 @@
   .fls-dialog form[data-form="create-account"], .fls-dialog form[data-form="rename-account"] { grid-template-columns: 1fr; }
   .fls-profile .fls-btn { font-size: .78em; }
 }
-@media (prefers-reduced-motion: reduce) { .fls-toggle::after { transition: none; } }
+@media (max-width: 500px) {
+  .fls-model-fields { grid-template-columns: minmax(0,1fr); gap: 0; }
+}

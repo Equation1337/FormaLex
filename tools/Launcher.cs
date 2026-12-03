@@ -90,6 +90,9 @@ internal static class Launcher
         var candidates = new List<string>();
         if (String.Equals(Path.GetFileName(beside), "dist", StringComparison.OrdinalIgnoreCase))
             candidates.Add(Path.Combine(Path.GetDirectoryName(beside), "workspace-data"));
+        string parent = Path.GetDirectoryName(beside);
+        if (String.Equals(Path.GetFileName(parent), "dist", StringComparison.OrdinalIgnoreCase))
+            candidates.Add(Path.Combine(Path.GetDirectoryName(parent), "workspace-data"));
         candidates.Add(Path.Combine(beside, "workspace-data"));
         candidates.Add(preferred);
         candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "FormaLex", "workspace-data"));

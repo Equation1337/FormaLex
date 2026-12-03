@@ -16,7 +16,7 @@ TARGETS = ("Windows-x86_64.exe", "Linux-x86_64.tar.gz", "Linux-arm64.tar.gz",
 
 
 def source_files():
-    paths = {"README.md", "server.py", "tools/vendor-files.txt"}
+    paths = {"README.md", "LICENSE", ".gitattributes", ".gitignore", "server.py", "tools/vendor-files.txt"}
     for name in (ROOT / "tools/vendor-files.txt").read_text(encoding="utf-8").splitlines():
         paths.add("backend/vendor/" + name)
     for pattern in ("backend/*.py", "tools/*.py", "tools/*.cs", "tools/licenses/**/*",
